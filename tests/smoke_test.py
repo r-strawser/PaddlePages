@@ -1,0 +1,486 @@
+import sys
+from pathlib import Path
+from lupa.lua51 import LuaRuntime
+
+# Run from anywhere: the addon is ../PaddlePages/PaddlePages.lua relative to this file.
+ADDON = Path(__file__).resolve().parent.parent / "PaddlePages" / "PaddlePages.lua"
+
+lua = LuaRuntime(unpack_returned_tuples=True)
+lua.globals().ADDON_PATH = str(ADDON)
+
+HARNESS = r'''
+local out = {}
+local frames = {}
+local calls = { SetBindingClick = 0, ClearBindings = 0 }
+
+-- Show/Hide fire OnShow/OnHide (scripts and hooks) when visibility actually changes, like the client.
+local function setShown(self, v)
+  v = v and true or false
+  local was = self.shown ~= false
+  self.shown = v
+  if was == v then return end
+  local s = v and "OnShow" or "OnHide"
+  if self.scripts[s] then self.scripts[s](self) end
+  if self.hooks[s] then for _, f in ipairs(self.hooks[s]) do f(self) end end
+end
+
+local function newproxy(kind, name)
+  local o = { __kind = kind, __name = name, attrs = {}, scripts = {}, hooks = {} }
+  setmetatable(o, { __index = function(t, k)
+    if k == "SetAttribute" then return function(self, a, v) self.attrs[a] = v
+        if self.hooks.OnAttributeChanged then for _, f in ipairs(self.hooks.OnAttributeChanged) do f(self, a, v) end end end end
+    if k == "GetAttribute" then return function(self, a) return self.attrs[a] end end
+    if k == "SetScript" then return function(self, s, f) self.scripts[s] = f end end
+    if k == "HookScript" then return function(self, s, f) self.hooks[s] = self.hooks[s] or {}; table.insert(self.hooks[s], f) end end
+    if k == "SetShown" then return function(self, v) setShown(self, v) end end
+    if k == "Show" then return function(self) setShown(self, true) end end
+    if k == "Hide" then return function(self) setShown(self, false) end end
+    if k == "IsShown" then return function(self) return self.shown ~= false end end
+    if k == "SetAlpha" then return function(self, v) self.alpha = v end end
+    if k == "GetPoint" then return function() return "CENTER", nil, "CENTER", 0, 0 end end
+    if k == "GetFrameLevel" then return function() return 1 end end
+    if type(k) == "string" and k:match("^%u") then
+      return function(self, ...)
+        calls[k] = (calls[k] or 0) + 1
+        return newproxy("child")
+      end
+    end
+    return nil
+  end })
+  return o
+end
+
+function CreateFrame(kind, name, parent, template)
+  local f = newproxy(kind, name)
+  if name then _G[name] = f end
+  table.insert(frames, f)
+  return f
+end
+
+UIParent = newproxy("UIParent")
+SlashCmdList = {}
+function print(...) local t = {} for i = 1, select("#", ...) do t[#t+1] = tostring((select(i, ...))) end table.insert(out, table.concat(t, " ")) end
+local charName = "Tester"
+function UnitName() return charName end
+local specIndex = nil -- nil until set: spec info "not ready" before the world is entered
+function GetSpecialization() return specIndex end
+function GetSpecializationInfo(i) return 250 + i end
+function GetRealmName() return "Realm" end
+local inCombat = false
+local gamepadEnabled = true   -- legacy GamePadEnable / C_GamePad (stays on while a controller is in use)
+local styleCVar = "1"          -- Forever "Enable Gamepad UI": InputDeviceInterfaceStyle (0 = KB/M, 1 = gamepad)
+function InCombatLockdown() return inCombat end
+C_GamePad = { IsEnabled = function() return gamepadEnabled end }
+function GetCVar(n)
+  if n == "InputDeviceInterfaceStyle" then return styleCVar end
+  if n == "GamePadEnable" then return gamepadEnabled and "1" or "0" end
+end
+function GetCursorInfo() return nil end
+function ClearCursor() end
+function IsShiftKeyDown() return false end
+function GetSpellTexture() return 1234 end
+function GetSpellCooldown() return 0, 0, 1 end
+function IsUsableSpell() return true end
+function GetItemIcon() return 1 end
+function GetMacroInfo() return "m", 1 end
+function GetMacroIndexByName() return 1 end
+function PickupSpell() end
+function PickupItem() end
+function PickupMacro() end
+local bound = {}
+function ClearOverrideBindings() bound = {} end
+function SetOverrideBindingClick(owner, prio, key, btn, mb) bound[key] = "CLICK " .. btn .. ":" .. mb end
+function GetBindingAction(key) return bound[key] or "" end
+local registered
+Settings = {
+  RegisterCanvasLayoutCategory = function(panel, name) return { panel = panel, name = name } end,
+  RegisterAddOnCategory = function(cat) registered = cat end,
+}
+
+-- load addon
+local chunk, err = loadfile(ADDON_PATH)
+assert(chunk, err)
+chunk("PaddlePages")
+
+local ev = nil
+for _, f in ipairs(frames) do if f.scripts.OnEvent then ev = f end end
+assert(ev, "no OnEvent frame")
+ev.scripts.OnEvent(ev, "ADDON_LOADED", "PaddlePages")
+ev.scripts.OnEvent(ev, "PLAYER_LOGIN")
+assert(next(PaddlePagesDB.chars) == nil, "nothing may be saved or migrated while the spec is unknown")
+specIndex = 1
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD")
+ev.scripts.OnEvent(ev, "SPELL_UPDATE_COOLDOWN")
+
+-- first login with no keys opens the settings menu; later world entries do not
+local M = _G["PaddlePagesMenu"]
+assert(M and M.shown == true, "menu should open on first login when no paddle keys are set")
+M:Hide()
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD")
+assert(M.shown == false, "menu must only auto-open once per session")
+assert(registered and registered.name == "Paddle Pages", "menu should be listed in the game's AddOns options")
+table.insert(out, "menu: auto-opens once with no keys, listed in AddOns options")
+
+-- slash: assign keys and diag
+SlashCmdList.PADDLEPAGES("left F15")
+SlashCmdList.PADDLEPAGES("right f16")
+SlashCmdList.PADDLEPAGES("diag")
+SlashCmdList.PADDLEPAGES("idle 0.3")
+SlashCmdList.PADDLEPAGES("scale 1.2")
+SlashCmdList.PADDLEPAGES("scale 9")
+SlashCmdList.PADDLEPAGES("reset")
+assert(PaddlePagesDB.scale == 2, "scale not clamped to 2, got " .. tostring(PaddlePagesDB.scale))
+SlashCmdList.PADDLEPAGES("move")
+SlashCmdList.PADDLEPAGES("debug")
+SlashCmdList.PADDLEPAGES("help")
+assert(M.shown == false, "/pp help prints commands and leaves the menu closed")
+
+-- check the trigger snippet compiles and behaves
+local trig = _G["PaddlePagesLeftTrigger"]
+assert(trig, "no left trigger")
+local snippet = trig.attrs["_onclick"]
+assert(snippet and #snippet > 0, "no snippet")
+local fn, serr = loadstring(snippet)
+assert(fn, "snippet syntax error: " .. tostring(serr))
+
+local function run(down)
+  local self_ = newproxy("env")
+  local seen = {}
+  local clears = 0
+  self_.SetBindingClick = function(s, prio, key, btn, mb) seen[#seen+1] = key .. "->" .. btn end
+  self_.ClearBindings = function() clears = clears + 1 end
+  self_.SetAttribute = function(s, k, v) s.attrs[k] = v end
+  setfenv(fn, { self = self_, down = down, button = "LeftButton" })
+  fn()
+  return seen, clears, self_.attrs.held
+end
+local seen, clears, held = run(true)
+table.insert(out, "down=true: binds=" .. #seen .. " first=" .. seen[1] .. " last=" .. seen[#seen] .. " held=" .. tostring(held))
+local seen2, clears2, held2 = run(false)
+table.insert(out, "down=false: binds=" .. #seen2 .. " clears=" .. clears2 .. " held=" .. tostring(held2))
+assert(#seen == 64, "expected 64 binds, got " .. #seen)
+
+-- simulate OnAttributeChanged hook (held visuals) on both sides
+local trigR = _G["PaddlePagesRightTrigger"]
+trig:SetAttribute("held", 1)
+trig:SetAttribute("held", 0)
+trigR:SetAttribute("held", 1)
+trigR:SetAttribute("held", 0)
+
+-- only the 8 face buttons (4 per page x 2 pages) should get a circle mask
+table.insert(out, "mask textures created: " .. tostring(calls.CreateMaskTexture))
+assert(calls.CreateMaskTexture == 8, "expected 8 circle masks (4 face slots x 2 pages), got " .. tostring(calls.CreateMaskTexture))
+-- 16 slot buttons + 2 triggers are protected template frames
+local nslots = 0
+for _, f in ipairs(frames) do if f.__name and f.__name:match("^PP%a+%d$") then nslots = nslots + 1 end end
+assert(nslots == 16, "expected 16 slot buttons, got " .. nslots)
+table.insert(out, "slot buttons: " .. nslots)
+
+-- simulate receiving a spell on slot 1 of left page
+local btn = _G["PPLeft1"]
+assert(btn, "no PPLeft1")
+GetCursorInfo = function() return "spell", 5, "spell", 133 end
+btn.scripts.OnReceiveDrag(btn)
+table.insert(out, "slot1 after drop: type=" .. tostring(btn.attrs.type) .. " spell=" .. tostring(btn.attrs.spell))
+assert(btn.attrs.type == "spell" and btn.attrs.spell == 133, "drop did not set attributes")
+assert(PaddlePagesDB.chars["Tester-Realm"].specs.spec251.L[1].id == 133, "drop not saved under the active spec")
+
+-- ---------------------------------------------------------------------
+-- layouts are per character AND per spec
+-- ---------------------------------------------------------------------
+local C = PaddlePagesDB.chars
+local function spec_event(unit) ev.scripts.OnEvent(ev, "PLAYER_SPECIALIZATION_CHANGED", unit or "player") end
+assert(C["Tester-Realm"].L == nil, "no loose layout should remain on the character")
+
+-- a different spec starts empty; the first spec keeps its layout
+specIndex = 2
+spec_event()
+assert(btn.attrs.type == nil and btn.data == nil, "new spec should start with an empty page")
+GetCursorInfo = function() return "spell", 5, "spell", 200 end
+btn.scripts.OnReceiveDrag(btn)
+assert(C["Tester-Realm"].specs.spec252.L[1].id == 200, "second spec layout not saved")
+assert(C["Tester-Realm"].specs.spec251.L[1].id == 133, "first spec layout was overwritten")
+specIndex = 1
+spec_event()
+assert(btn.attrs.spell == 133, "switching back should restore the first spec's layout")
+table.insert(out, "per-spec: separate layouts, restored on switch back")
+
+-- another character never sees this one's layout (same spec id, different character)
+charName = "Other"
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD")
+assert(btn.data == nil and btn.attrs.type == nil, "another character must not see this layout")
+GetCursorInfo = function() return "spell", 5, "spell", 300 end
+btn.scripts.OnReceiveDrag(btn)
+assert(C["Other-Realm"].specs.spec251.L[1].id == 300, "second character layout not saved")
+charName = "Tester"
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD")
+assert(btn.attrs.spell == 133 and C["Tester-Realm"].specs.spec251.L[1].id == 133, "first character layout should come back")
+table.insert(out, "per-character: same spec on two characters stays separate")
+
+-- a spec change in combat waits until combat ends
+inCombat = true
+specIndex = 2
+spec_event()
+assert(btn.attrs.spell == 133, "page must not change in combat")
+inCombat = false
+ev.scripts.OnEvent(ev, "PLAYER_REGEN_ENABLED")
+assert(btn.attrs.spell == 200, "spec swap should apply when combat ends")
+specIndex = 1
+spec_event()
+table.insert(out, "spec change in combat deferred until it ends")
+
+-- safety net: a missed spec event is caught by SPELLS_CHANGED
+specIndex = 2
+ev.scripts.OnEvent(ev, "SPELLS_CHANGED")
+assert(btn.attrs.spell == 200, "SPELLS_CHANGED should catch a missed spec event")
+specIndex = 1
+ev.scripts.OnEvent(ev, "SPELLS_CHANGED")
+assert(btn.attrs.spell == 133)
+
+-- another unit's spec change is ignored
+specIndex = 2
+spec_event("party1")
+assert(btn.attrs.spell == 133, "another unit's spec change must be ignored")
+specIndex = 1
+
+-- a layout saved by v0.3 and earlier (L/R directly on the character) moves into the active spec
+C["Legacy-Realm"] = { L = { [3] = { t = "spell", id = 77 } }, R = {} }
+charName = "Legacy"
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD")
+assert(C["Legacy-Realm"].specs.spec251.L[3].id == 77, "old layout should move into the active spec")
+assert(C["Legacy-Realm"].L == nil and C["Legacy-Realm"].R == nil, "old keys should be removed")
+assert(_G["PPLeft3"].attrs.spell == 77, "migrated slot should be live")
+charName = "Tester"
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD")
+table.insert(out, "v0.3 layout migrated into the current spec")
+
+-- fallbacks: no spec chosen, no spec API at all, spec API that errors
+local sg, si = GetSpecialization, GetSpecializationInfo
+GetCursorInfo = function() return "spell", 5, "spell", 400 end
+specIndex = 0
+charName = "Newbie"
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD")
+btn.scripts.OnReceiveDrag(btn)
+assert(C["Newbie-Realm"].specs.none.L[1].id == 400, "no-spec characters should save under 'none'")
+GetSpecialization, GetSpecializationInfo = nil, nil
+charName = "Classic"
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD")
+btn.scripts.OnReceiveDrag(btn)
+assert(C["Classic-Realm"].specs.all.L[1].id == 400, "no spec API should mean one layout per character")
+GetSpecialization = function() error("boom") end
+charName = "Broken"
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD") -- must not raise
+GetSpecialization, GetSpecializationInfo = sg, si
+specIndex = 1
+charName = "Tester"
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD")
+assert(btn.attrs.spell == 133, "back on the first character and spec")
+table.insert(out, "layout fallbacks ok (no spec, no API, API error)")
+
+-- ---------------------------------------------------------------------
+-- gamepad gating: follows Forever's "Enable Gamepad UI" (InputDeviceInterfaceStyle)
+-- ---------------------------------------------------------------------
+local function shown(n) return _G[n].shown ~= false end
+local function pp(cmd) SlashCmdList.PADDLEPAGES(cmd) end
+local function cvar(name) ev.scripts.OnEvent(ev, "CVAR_UPDATE", name or "InputDeviceInterfaceStyle") end
+
+pp("move") -- earlier in this test /pp move unlocked the panels; lock them again
+assert(shown("PPLeftPanel") and shown("PPRightPanel"), "panels should show with Gamepad UI on")
+assert(GetBindingAction("F15") ~= "" and GetBindingAction("F16") ~= "", "paddle keys should be bound with Gamepad UI on")
+
+-- REGRESSION (the reported bug): GamePadEnable/C_GamePad stay ON, but Gamepad UI is switched off.
+gamepadEnabled = true
+styleCVar = "0"
+cvar()
+assert(not shown("PPLeftPanel") and not shown("PPRightPanel"), "Gamepad UI off must hide panels even though GamePadEnable=1")
+assert(GetBindingAction("F15") == "" and GetBindingAction("F16") == "", "paddle keys must be released with Gamepad UI off")
+table.insert(out, "Gamepad UI off (GamePadEnable still 1): panels hidden, keys released")
+
+-- a different CVar updating must not re-check/flip anything
+styleCVar = "1"
+ev.scripts.OnEvent(ev, "CVAR_UPDATE", "SomethingElse")
+assert(not shown("PPLeftPanel"), "unrelated CVAR_UPDATE changed visibility")
+
+-- /pp move shows panels even with Gamepad UI off, and hides them again on lock
+styleCVar = "0"
+pp("move")
+assert(shown("PPLeftPanel") and shown("PPRightPanel"), "panels should show while moving")
+pp("move")
+assert(not shown("PPLeftPanel"), "panels should hide again after locking")
+
+-- /pp auto off -> always shown and bound; auto on -> back to gating
+pp("auto off")
+assert(shown("PPLeftPanel") and GetBindingAction("F15") ~= "", "auto off should show panels and bind keys")
+pp("auto on")
+assert(not shown("PPLeftPanel") and GetBindingAction("F15") == "", "auto on should gate again")
+
+-- Gamepad UI back on (number or string value) -> panels return, keys rebound
+styleCVar = 1
+cvar()
+assert(shown("PPLeftPanel") and shown("PPRightPanel") and GetBindingAction("F16") ~= "", "Gamepad UI on should restore panels + keys")
+table.insert(out, "Gamepad UI on: panels shown, keys rebound")
+
+-- a change during combat is deferred until combat ends
+inCombat = true
+styleCVar = "0"
+cvar()
+assert(shown("PPLeftPanel"), "panel must not change in combat")
+inCombat = false
+ev.scripts.OnEvent(ev, "PLAYER_REGEN_ENABLED")
+assert(not shown("PPLeftPanel") and GetBindingAction("F15") == "", "deferred gate change should apply after combat")
+table.insert(out, "combat change deferred, applied on regen")
+
+-- interface reload (the game reloads the UI when this setting flips): entering world re-evaluates
+styleCVar = "1"
+ev.scripts.OnEvent(ev, "PLAYER_ENTERING_WORLD")
+assert(shown("PPLeftPanel"), "PLAYER_ENTERING_WORLD should re-check")
+
+-- fallbacks when the Forever CVar is missing: C_GamePad, then GamePadEnable CVar, then fail open
+styleCVar = nil
+gamepadEnabled = false; cvar("GamePadEnable")
+assert(not shown("PPLeftPanel"), "fallback to C_GamePad.IsEnabled=false should hide")
+gamepadEnabled = true; cvar("GamePadEnable")
+assert(shown("PPLeftPanel"), "fallback to C_GamePad.IsEnabled=true should show")
+local savedAPI = C_GamePad
+C_GamePad = nil
+gamepadEnabled = false; cvar("GamePadEnable")
+assert(not shown("PPLeftPanel"), "GamePadEnable CVar fallback should read 0 as off")
+gamepadEnabled = true; cvar("GamePadEnable")
+assert(shown("PPLeftPanel"), "GamePadEnable CVar fallback should read 1 as on")
+local savedCVar = GetCVar
+GetCVar = nil
+gamepadEnabled = false; cvar("GamePadEnable")
+assert(shown("PPLeftPanel"), "no readable gamepad state at all should fail open (shown)")
+GetCVar = savedCVar
+C_GamePad = savedAPI
+table.insert(out, "fallbacks ok (C_GamePad, GamePadEnable, fail-open)")
+
+-- ---------------------------------------------------------------------
+-- settings menu
+-- ---------------------------------------------------------------------
+gamepadEnabled = true
+local function click(name) local b = _G[name]; assert(b, "no " .. name); b.scripts.OnClick(b) end
+
+-- /pp opens it; with the Gamepad UI off the panels still show, at full brightness
+styleCVar = "0"; cvar()
+assert(not shown("PPLeftPanel"), "panels hidden with Gamepad UI off before the menu opens")
+pp("")
+assert(M.shown == true, "/pp should open the menu")
+assert(shown("PPLeftPanel") and shown("PPRightPanel"), "panels should show while the menu is open")
+assert(_G.PPLeftPanel.alpha == 1 and _G.PPRightPanel.alpha == 1, "panels should be full brightness while the menu is open")
+
+-- Change buttons explain themselves on hover
+local tip = { lines = {} }
+GameTooltip = {
+  SetOwner = function() tip.lines = {} end,
+  SetText = function(_, t) tip.lines[#tip.lines + 1] = t end,
+  AddLine = function(_, t) tip.lines[#tip.lines + 1] = t end,
+  Show = function() tip.shown = true end,
+  Hide = function() tip.shown = false end,
+}
+for _, s in ipairs({ { "L", "left" }, { "R", "right" } }) do
+  local b = _G["PaddlePagesMenuChange" .. s[1]]
+  b.scripts.OnEnter(b)
+  local body = table.concat(tip.lines, " | ")
+  assert(tip.shown and body:find("press the key you want to bind to the " .. s[2] .. " paddle", 1, true),
+    "Change " .. s[2] .. " tooltip wrong: " .. body)
+  b.scripts.OnLeave(b)
+  assert(not tip.shown, "tooltip should hide on leave")
+end
+table.insert(out, "menu: Change tooltips name the paddle")
+
+-- Change button -> press a key -> saved and bound
+click("PaddlePagesMenuChangeL")
+local cap
+for _, f in ipairs(frames) do if f.scripts.OnKeyDown then cap = f end end
+assert(cap and cap.shown == true, "Change should start key capture")
+cap.scripts.OnKeyDown(cap, "F13")
+assert(PaddlePagesDB.keys.L == "F13" and cap.shown == false, "captured key should be saved")
+click("PaddlePagesMenuChangeR")
+cap.scripts.OnKeyDown(cap, "ESCAPE")
+assert(PaddlePagesDB.keys.R == "F16", "Esc must cancel without changing the key")
+table.insert(out, "menu: Change sets a key, Esc cancels")
+
+-- Lock spell slots blocks dropping on and shift-dragging off
+assert(btn.attrs.spell == 133)
+click("PaddlePagesMenuLock")
+assert(PaddlePagesDB.lock == true, "lock box should turn the lock on")
+GetCursorInfo = function() return "spell", 5, "spell", 999 end
+btn.scripts.OnReceiveDrag(btn)
+assert(btn.attrs.spell == 133, "a locked slot must not accept a drop")
+IsShiftKeyDown = function() return true end
+btn.scripts.OnDragStart(btn)
+assert(btn.attrs.spell == 133, "a locked slot must not be pulled off")
+click("PaddlePagesMenuLock")
+assert(PaddlePagesDB.lock == false, "lock box should turn the lock off")
+btn.scripts.OnDragStart(btn)
+assert(btn.data == nil, "unlocked shift-drag should take the action off")
+IsShiftKeyDown = function() return false end
+GetCursorInfo = function() return "spell", 5, "spell", 133 end
+btn.scripts.OnReceiveDrag(btn)
+assert(btn.attrs.spell == 133)
+table.insert(out, "menu: Lock spell slots blocks drop and shift-drag")
+
+-- Move / Reset buttons
+click("PaddlePagesMenuMove")
+click("PaddlePagesMenuMove")
+click("PaddlePagesMenuReset")
+
+-- Advanced: steppers and the Gamepad UI check
+click("PaddlePagesMenuAdvanced")
+local s0 = PaddlePagesDB.scale
+click("PaddlePagesMenuScaleMinus")
+assert(math.abs(PaddlePagesDB.scale - (s0 - 0.1)) < 1e-9, "scale minus, got " .. tostring(PaddlePagesDB.scale))
+click("PaddlePagesMenuScalePlus")
+click("PaddlePagesMenuScalePlus")
+assert(PaddlePagesDB.scale == 2, "scale stays clamped at 2, got " .. tostring(PaddlePagesDB.scale))
+PaddlePagesDB.idle = 0.3
+click("PaddlePagesMenuIdlePlus")
+assert(PaddlePagesDB.idle == 0.35, "idle plus should give 0.35, got " .. tostring(PaddlePagesDB.idle))
+click("PaddlePagesMenuAuto")
+assert(PaddlePagesDB.auto == false, "unticking should turn gating off")
+click("PaddlePagesMenuAuto")
+assert(PaddlePagesDB.auto == true, "ticking should turn gating back on")
+table.insert(out, "menu: move, reset, scale, opacity, gating controls work")
+
+-- closing: panels go back to hidden (Gamepad UI still off) and resting opacity
+click("PaddlePagesMenuClose")
+assert(M.shown == false and not shown("PPLeftPanel"), "closing the menu should re-apply gating")
+assert(_G.PPLeftPanel.alpha == 0.35, "closing should go back to resting opacity")
+pp("")
+pp("")
+assert(M.shown == false, "/pp twice toggles the menu closed")
+table.insert(out, "menu: close restores gating and resting opacity, /pp toggles")
+
+pp("left F15")
+styleCVar = "1"; cvar()
+pp("diag")
+return table.concat(out, "\n")
+'''
+
+def check_files():
+    """Release hygiene: one version in the .toc, the .lua header and the README."""
+    import re
+    folder = ADDON.parent
+    toc = (folder / "PaddlePages.toc").read_text(encoding="utf-8")
+    lua_head = ADDON.read_text(encoding="utf-8").splitlines()[0]
+    readme_head = (folder / "README.txt").read_text(encoding="utf-8").splitlines()[0]
+    v = re.search(r"^## Version: (\S+)", toc, re.M).group(1)
+    assert lua_head == f"-- Paddle Pages v{v}", f"PaddlePages.lua header says {lua_head!r}, .toc says {v}"
+    assert readme_head == f"PADDLE PAGES v{v}", f"README.txt says {readme_head!r}, .toc says {v}"
+    # The license ships twice: the repo root (for GitHub) and inside the addon folder (for the zip).
+    lic = (folder / "LICENSE").read_text(encoding="utf-8")
+    root_lic = (folder.parent / "LICENSE").read_text(encoding="utf-8")
+    assert lic == root_lic, "LICENSE in the repo root and in PaddlePages/ differ"
+    author = re.search(r"^## Author: (.+)$", toc, re.M).group(1).strip()
+    assert f"Copyright (c) 2026 {author}\n" in lic, f"LICENSE copyright line does not name the .toc author {author!r}"
+    return f"files: version {v} matches in .toc, .lua and README; LICENSE matches author {author}"
+
+
+try:
+    print(lua.execute(HARNESS))
+    print(check_files())
+    print("\nSMOKE TEST PASSED")
+except Exception as e:
+    print("SMOKE TEST FAILED:", e)
+    sys.exit(1)

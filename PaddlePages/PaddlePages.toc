@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: Paddle Pages - Extra Gamepad & Controller Action Bars
+## Notes: Use your controller's back paddles for extra action bar pages, styled like the native gamepad crossbar.
+## Author: r-strawser
+## X-License: MIT
+## IconTexture: Interface\AddOns\PaddlePages\media\icon
+## Version: 0.5.1
+## SavedVariables: PaddlePagesDB
+
+PaddlePages.lua
