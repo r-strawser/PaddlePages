@@ -4,7 +4,7 @@
 
 Extra spell pages for WoW Forever's gamepad crossbar, accessible with your controller's back paddles or any other extra buttons your controller has that are able to be mapped to keys. **The goal is to make it easier for us to lay back on our couches and play WoW with a controller after a hard day's work.**
 
-![The two extra spell pages below the native crossbar](https://media.forgecdn.net/attachments/description/1891171/description_ba4c23a5-7e28-4b37-a75e-ff67a2c492de.png)
+![The two extra spell pages below the native crossbar](media/pages.png)
 
 ## Why
 
@@ -15,13 +15,15 @@ Forever's gamepad crossbar has four layers of 8 slots (base, LT, RT, LT + RT) an
 - **Extra pages:** one page of 8 slots per back paddle (left and right).
 - **Hold to use:** hold a paddle and the D-pad + face buttons use that paddle's page. Release it and the native crossbar is back.
 - **Native look:** Layout built to look and feel as close to Forever's native gamepad UI as possible, with pages laid out and styled like the native crossbar.
+- **Xbox button names:** the face buttons use the Xbox controller naming (A, B, X, Y).
 - **Works in combat.**
+- **Icon colors and counts:** red when the target is out of range, blue when you are low on mana, rage or energy, gray when unusable. Item counts and spell charges show in the corner.
 - **Spells, items and macros** can all go on the slots.
 - **Any button works:** use your back paddles or any other extra button you can map to a key.
 - **Settings menu:** set paddle keys, move, resize and lock the panels with `/pp`.
 - **Gamepad only:** panels show only while Forever's "Enable Gamepad UI" option is on.
 
-![The settings menu with the two extra spell pages](https://media.forgecdn.net/attachments/description/1891171/description_3ec26630-7611-41ff-9476-7a2d3d9f4299.png)
+![The settings menu with the two extra spell pages](media/settings.png)
 
 ## Install
 
@@ -69,7 +71,7 @@ Current known limits that I will work to prioritize and address are based off of
 
 - Switching specs does not swap to a different layout yet.
 - Changes made during combat (moving, binding) apply when combat ends.
-- Cooldowns and usable coloring are basic: no range, proc glow or charges.
+- No proc glow.
 
 ## Bugs and ideas
 

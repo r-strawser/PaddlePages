@@ -1,4 +1,4 @@
--- Paddle Pages v0.5.1
+-- Paddle Pages v0.5.2
 -- Hold a back paddle -> that paddle's own page of 8 slots (D-pad + face buttons).
 -- Styled after the native crossbar: square D-pad slots, round face slots, small tag.
 -- v0.3: panels and paddle keys are only active while Forever's Gamepad UI is on.
@@ -25,11 +25,27 @@ local DIRS = { { 0, 1 }, { 1, 0 }, { 0, -1 }, { -1, 0 } } -- up, right, down, le
 
 -- Look and layout (tweak here)
 local TAGS = { L = "LP", R = "RP" }               -- small label between the two diamonds
-local SLOT, STEP = 30, 33                         -- slot size and diamond spacing, in pixels
-local DPAD_X, FACE_X = -58, 58                    -- diamond centers inside a panel
-local RING_OFF = { 0.55, 0.55, 0.55 }             -- slot outline at rest
-local RING_ON = { 0.35, 0.65, 1.0 }               -- slot outline while the paddle is held
-local MASK = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask" -- circle mask for face buttons
+-- Flattened diamonds, like the native crossbar: x = diamond center inside the panel,
+-- size = slot size, dx/dy = distance from the center to the side and top/bottom slots.
+local DPAD = { x = -57, size = 31, dx = 35, dy = 18 }
+local FACE = { x = 57, size = 29, dx = 30, dy = 18 }
+local TAG_Y = -35                                 -- LP / RP tag, below the diamond centers
+local PANEL_W, PANEL_H = 216, 88
+local RING_OFF = { 0.07, 0.06, 0.05 }             -- slot outline at rest
+local RIM_OFF = { 0.50, 0.46, 0.40 }              -- thin line inside the outline at rest
+local RING_ON = { 0.35, 0.65, 1.0 }               -- both, while the paddle is held
+local GLYPH = { 0.08, 0.07, 0.06 }                -- arrow / letter on an empty slot
+local LETTERS = { "Y", "B", "A", "X" }            -- face buttons: up, right, down, left
+local MEDIA = "Interface\\AddOns\\PaddlePages\\media\\"
+-- Icon tints, same meaning as on the native bars.
+local TINT = {
+	ok = { 1, 1, 1 },
+	range = { 0.64, 0.15, 0.15 },                 -- target out of range
+	power = { 0.5, 0.5, 1 },                      -- not enough mana, rage, energy, ...
+	unusable = { 0.4, 0.4, 0.4 },
+}
+local CHECK_EVERY = 0.2                           -- seconds between tint and count checks
+local SHAPE_SQUARE, SHAPE_ROUND, ARROW = MEDIA .. "slot-square", MEDIA .. "slot-round", MEDIA .. "arrow"
 local DEFAULT_Y = 120                             -- panel height above the bottom edge
 
 local SIDES = {
@@ -171,15 +187,78 @@ local function Apply(btn)
 	end
 	btn.icon:SetTexture(DataIcon(d))
 	btn.icon:SetShown(d ~= nil)
+	btn.glyph:SetShown(d == nil)
+	btn.state = nil -- new action: tint it again
+end
+
+-- Some combat values are "secret" on newer clients: they can be displayed but not compared.
+local function IsSecret(v)
+	return issecretvalue ~= nil and issecretvalue(v)
+end
+
+local function ItemCount(id, withCharges)
+	local f = (C_Item and C_Item.GetItemCount) or GetItemCount
+	return f(id, false, withCharges)
+end
+
+local function SlotState(d)
+	if d.t == "spell" then
+		if C_Spell and C_Spell.IsSpellInRange then
+			local inRange = C_Spell.IsSpellInRange(d.id, "target") -- nil = no target or no range
+			if not IsSecret(inRange) and inRange == false then return "range" end
+		end
+		local usable, noPower = ((C_Spell and C_Spell.IsSpellUsable) or IsUsableSpell)(d.id)
+		if IsSecret(usable) or IsSecret(noPower) or usable then return "ok" end
+		return noPower and "power" or "unusable"
+	elseif d.t == "item" and ItemCount(d.id) == 0 then
+		return "unusable"
+	end
+	return "ok"
+end
+
+-- The number in the corner: spell charges, a stackable item's count, or an item's own charges.
+-- A charge count can be secret, so it goes straight to SetText.
+local function SlotCount(d)
+	if d.t == "spell" then
+		local c = C_Spell and C_Spell.GetSpellCharges and C_Spell.GetSpellCharges(d.id)
+		if c and (IsSecret(c.maxCharges) or c.maxCharges > 1) then return c.currentCharges end
+	elseif d.t == "item" then
+		local count, uses = ItemCount(d.id), ItemCount(d.id, true)
+		if uses ~= count then return uses end
+		local stack = select(8, ((C_Item and C_Item.GetItemInfo) or GetItemInfo)(d.id))
+		if stack and stack > 1 then return count end -- nil until the client has loaded the item
+	end
+	return ""
+end
+
+-- Tint and count. Checked on a timer as well as on events, because range has no event here
+-- and the usable event does not cover every change.
+local function UpdateState(btn)
+	local d = btn.data
+	if not d then
+		btn.state = nil
+		btn.count:SetText("")
+		return
+	end
+	local ok, state = pcall(SlotState, d)
+	if ok and state ~= btn.state then
+		btn.state = state
+		local c = TINT[state]
+		btn.icon:SetVertexColor(c[1], c[2], c[3])
+		if debug then say(btn.side .. btn.index, d.t, d.id or d.name, state) end
+	end
+	local ok2, count = pcall(SlotCount, d)
+	if ok2 then btn.count:SetText(count) end
 end
 
 local function Refresh(btn)
+	UpdateState(btn)
 	local d = btn.data
 	if not d then
 		btn.cd:Clear()
 		return
 	end
-	-- pcall: cooldown/usability values may be restricted in combat on newer clients.
+	-- pcall: cooldown values may be restricted in combat on newer clients.
 	pcall(function()
 		local s, du
 		if d.t == "spell" then
@@ -194,14 +273,6 @@ local function Refresh(btn)
 			s, du = f(d.id)
 		end
 		if s then btn.cd:SetCooldown(s, du) end
-	end)
-	pcall(function()
-		local usable = true
-		if d.t == "spell" then
-			local f = (C_Spell and C_Spell.IsSpellUsable) or IsUsableSpell
-			usable = f(d.id)
-		end
-		if usable then btn.icon:SetVertexColor(1, 1, 1) else btn.icon:SetVertexColor(0.4, 0.4, 0.4) end
 	end)
 end
 
@@ -304,8 +375,11 @@ end
 -- While the settings menu is open the panels stay at full opacity so spells are easy to drop on.
 local function SetHeld(page, held)
 	page.panel:SetAlpha((held or menuOpen) and 1 or DB.idle)
-	local c = held and RING_ON or RING_OFF
-	for _, b in ipairs(page.buttons) do b.ring:SetColorTexture(c[1], c[2], c[3], 1) end
+	local ring, rim = held and RING_ON or RING_OFF, held and RING_ON or RIM_OFF
+	for _, b in ipairs(page.buttons) do
+		b.ring:SetVertexColor(ring[1], ring[2], ring[3], 1)
+		b.rim:SetVertexColor(rim[1], rim[2], rim[3], 1)
+	end
 	if held then page.tag.txt:SetTextColor(1, 1, 1) else page.tag.txt:SetTextColor(0.75, 0.75, 0.75) end
 end
 
@@ -316,37 +390,61 @@ local function RefreshAlpha()
 	end
 end
 
-local function StyleSlot(b, round)
-	b.ring = b:CreateTexture(nil, "BACKGROUND", nil, -2)
-	b.ring:SetAllPoints()
-	b.ring:SetColorTexture(RING_OFF[1], RING_OFF[2], RING_OFF[3], 1)
-	b.bg = b:CreateTexture(nil, "BACKGROUND", nil, -1)
-	b.bg:SetPoint("TOPLEFT", 1, -1)
-	b.bg:SetPoint("BOTTOMRIGHT", -1, 1)
-	b.bg:SetColorTexture(0.04, 0.04, 0.04, 0.9)
+-- Native-style slot: dark outline, thin lighter rim, brown face, and an arrow or letter while empty.
+local function StyleSlot(b, round, index)
+	local shape = round and SHAPE_ROUND or SHAPE_SQUARE
+	local function Layer(sub, inset)
+		local t = b:CreateTexture(nil, "BACKGROUND", nil, sub)
+		t:SetPoint("TOPLEFT", inset, -inset)
+		t:SetPoint("BOTTOMRIGHT", -inset, inset)
+		t:SetTexture(shape)
+		return t
+	end
+	b.ring = Layer(-3, 0)
+	b.rim = Layer(-2, 1)
+	b.bg = Layer(-1, 2)
+	b.bg:SetVertexColor(0.24, 0.22, 0.20, 1)
+
+	if round then
+		b.glyph = b:CreateFontString(nil, "BORDER", "GameFontNormalLarge")
+		b.glyph:SetPoint("CENTER")
+		b.glyph:SetText(LETTERS[index - 4])
+		b.glyph:SetTextColor(GLYPH[1], GLYPH[2], GLYPH[3])
+		b.glyph:SetShadowColor(0, 0, 0, 0)
+	else
+		b.glyph = b:CreateTexture(nil, "BORDER")
+		b.glyph:SetPoint("CENTER")
+		b.glyph:SetSize(16, 16)
+		b.glyph:SetTexture(ARROW)
+		b.glyph:SetVertexColor(GLYPH[1], GLYPH[2], GLYPH[3])
+		b.glyph:SetRotation(-(index - 1) * math.pi / 2) -- up, right, down, left
+	end
+
 	b.icon = b:CreateTexture(nil, "ARTWORK")
 	b.icon:SetPoint("TOPLEFT", 2, -2)
 	b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
 	b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
 	b.cd:SetAllPoints(b.icon)
+	-- The count sits in its own frame so the cooldown swirl does not cover it.
+	local top = CreateFrame("Frame", nil, b)
+	top:SetAllPoints()
+	top:SetFrameLevel(b.cd:GetFrameLevel() + 1)
+	b.count = top:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+	b.count:SetPoint("BOTTOMRIGHT", round and -4 or -3, 3)
 	b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-	if round then
-		-- Circle mask on every layer so the slot is round. Optional: skipped if unsupported.
-		pcall(function()
-			local m = b:CreateMaskTexture()
-			m:SetTexture(MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-			m:SetAllPoints()
-			b.ring:AddMaskTexture(m)
-			b.bg:AddMaskTexture(m)
-			b.icon:AddMaskTexture(m)
-			local h = b:GetHighlightTexture()
-			if h then h:AddMaskTexture(m) end
-			b.cd:SetSwipeTexture(MASK)
-			b.cd:SetSwipeColor(0, 0, 0, 0.7)
-			b.cd:SetUseCircularEdge(true)
-		end)
-	end
+	-- Clip the icon, highlight and cooldown to the slot shape. Optional: skipped if unsupported.
+	pcall(function()
+		local m = b:CreateMaskTexture()
+		m:SetTexture(shape, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		m:SetAllPoints(b.icon)
+		b.icon:AddMaskTexture(m)
+		local h = b:GetHighlightTexture()
+		if h then h:AddMaskTexture(m) end
+		b.cd:SetSwipeTexture(shape)
+		b.cd:SetSwipeColor(0, 0, 0, 0.7)
+		if round then b.cd:SetUseCircularEdge(true) end
+	end)
 end
 
 local function Build()
@@ -356,7 +454,7 @@ local function Build()
 		pages[side] = page
 
 		local panel = CreateFrame("Frame", cfg.prefix .. "Panel", UIParent)
-		panel:SetSize(2 * (-DPAD_X + STEP + SLOT / 2), 2 * (STEP + SLOT / 2))
+		panel:SetSize(PANEL_W, PANEL_H)
 		panel:SetMovable(true)
 		panel:SetClampedToScreen(true)
 		page.panel = panel
@@ -366,11 +464,11 @@ local function Build()
 		for i = 1, 8 do
 			local b = CreateFrame("Button", cfg.prefix .. i, panel, "SecureActionButtonTemplate")
 			b.side, b.index = side, i
-			b:SetSize(SLOT, SLOT)
-			local cx = (i <= 4) and DPAD_X or FACE_X
+			local g = (i <= 4) and DPAD or FACE
+			b:SetSize(g.size, g.size)
 			local d = DIRS[(i - 1) % 4 + 1]
-			b:SetPoint("CENTER", panel, "CENTER", cx + d[1] * STEP, d[2] * STEP)
-			StyleSlot(b, i > 4)
+			b:SetPoint("CENTER", panel, "CENTER", g.x + d[1] * g.dx, d[2] * g.dy)
+			StyleSlot(b, i > 4, i)
 
 			b:RegisterForClicks("AnyDown", "AnyUp")
 			b:RegisterForDrag("LeftButton")
@@ -384,7 +482,7 @@ local function Build()
 		-- Small tag in the gap between the diamonds (native layers have LT / RT / LT + RT).
 		local tag = CreateFrame("Frame", nil, panel)
 		tag:SetSize(30, 18)
-		tag:SetPoint("CENTER", panel, "CENTER", 0, -STEP)
+		tag:SetPoint("CENTER", panel, "CENTER", 0, TAG_Y)
 		tag.bg = tag:CreateTexture(nil, "BACKGROUND")
 		tag.bg:SetAllPoints()
 		tag.bg:SetColorTexture(0.08, 0.08, 0.08, 0.85)
@@ -392,6 +490,14 @@ local function Build()
 		tag.txt:SetPoint("CENTER")
 		tag.txt:SetText(TAGS[side])
 		page.tag = tag
+		-- Runs only while the panel is shown.
+		local elapsed = 0
+		tag:SetScript("OnUpdate", function(_, dt)
+			elapsed = elapsed + dt
+			if elapsed < CHECK_EVERY then return end
+			elapsed = 0
+			for _, b in ipairs(page.buttons) do UpdateState(b) end
+		end)
 
 		-- Hidden trigger the paddle key is bound to.
 		local trigger = CreateFrame("Button", cfg.trigger, UIParent, "SecureHandlerClickTemplate")

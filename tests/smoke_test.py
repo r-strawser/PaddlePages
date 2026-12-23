@@ -167,9 +167,9 @@ trig:SetAttribute("held", 0)
 trigR:SetAttribute("held", 1)
 trigR:SetAttribute("held", 0)
 
--- only the 8 face buttons (4 per page x 2 pages) should get a circle mask
+-- every slot (8 per page x 2 pages) gets one mask that clips its icon to the slot shape
 table.insert(out, "mask textures created: " .. tostring(calls.CreateMaskTexture))
-assert(calls.CreateMaskTexture == 8, "expected 8 circle masks (4 face slots x 2 pages), got " .. tostring(calls.CreateMaskTexture))
+assert(calls.CreateMaskTexture == 16, "expected 16 slot shape masks (8 slots x 2 pages), got " .. tostring(calls.CreateMaskTexture))
 -- 16 slot buttons + 2 triggers are protected template frames
 local nslots = 0
 for _, f in ipairs(frames) do if f.__name and f.__name:match("^PP%a+%d$") then nslots = nslots + 1 end end
@@ -415,11 +415,71 @@ click("PaddlePagesMenuLock")
 assert(PaddlePagesDB.lock == false, "lock box should turn the lock off")
 btn.scripts.OnDragStart(btn)
 assert(btn.data == nil, "unlocked shift-drag should take the action off")
+assert(btn.glyph:IsShown(), "an empty slot should show its arrow or letter")
 IsShiftKeyDown = function() return false end
 GetCursorInfo = function() return "spell", 5, "spell", 133 end
 btn.scripts.OnReceiveDrag(btn)
 assert(btn.attrs.spell == 133)
+assert(not btn.glyph:IsShown(), "a filled slot must hide its arrow or letter")
 table.insert(out, "menu: Lock spell slots blocks drop and shift-drag")
+
+-- Tint and count: checked on a timer, in combat too
+do
+  local tick
+  for _, f in ipairs(frames) do if f.scripts.OnUpdate and not tick then tick = f end end
+  assert(tick, "no OnUpdate timer for tint and count")
+  local usable, noPower, inRange, charges = true, false, nil, nil
+  local counts, uses, stack = 5, 5, 20
+  local SECRET = {}
+  issecretvalue = function(v) return v == SECRET end
+  C_Spell = {
+    IsSpellUsable = function() return usable, noPower end,
+    IsSpellInRange = function(_, unit) assert(unit == "target"); return inRange end,
+    GetSpellCharges = function() return charges end,
+  }
+  C_Item = {
+    GetItemCount = function(_, _, withUses) return withUses and uses or counts end,
+    GetItemInfo = function() return nil, nil, nil, nil, nil, nil, nil, stack end,
+  }
+  btn.count.SetText = function(self, t) self.text = t end
+  btn.icon.SetVertexColor = function(self, r, g, b) self.color = r .. "/" .. g .. "/" .. b end
+  local function check(state, count, why)
+    tick.scripts.OnUpdate(tick, 0.1)
+    tick.scripts.OnUpdate(tick, 0.15)
+    assert(btn.state == state and btn.count.text == count,
+      why .. ": got " .. tostring(btn.state) .. " / " .. tostring(btn.count.text))
+  end
+  inCombat = true
+  check("ok", "", "usable spell, no target")
+  usable = false
+  check("unusable", "", "unusable spell")
+  assert(btn.icon.color == "0.4/0.4/0.4", "unusable should be gray")
+  noPower = true
+  check("power", "", "not enough mana")
+  inRange = false
+  check("range", "", "out of range wins over mana")
+  usable, noPower, inRange = true, false, true
+  charges = { currentCharges = 2, maxCharges = 3 }
+  check("ok", 2, "back in range, with charges")
+  assert(btn.icon.color == "1/1/1", "usable should be back to full color")
+  charges = { currentCharges = 1, maxCharges = 1 }
+  check("ok", "", "single-charge spell shows no number")
+  usable, inRange, charges = SECRET, SECRET, { currentCharges = SECRET, maxCharges = SECRET }
+  check("ok", SECRET, "secret values are shown, never compared")
+  local saved = btn.data
+  btn.data = { t = "item", id = 1 }
+  check("ok", 5, "item stack count")
+  counts, uses = 0, 0
+  check("unusable", 0, "none left")
+  counts, uses, stack = 1, 3, 1
+  check("ok", 3, "item with charges")
+  uses = 1
+  check("ok", "", "single unstackable item shows no number")
+  btn.data = saved
+  inCombat = false
+  issecretvalue, C_Spell, C_Item = nil, nil, nil
+  table.insert(out, "slots: range, mana, unusable, item counts and charges update on the timer in combat")
+end
 
 -- Move / Reset buttons
 click("PaddlePagesMenuMove")
@@ -474,6 +534,9 @@ def check_files():
     assert lic == root_lic, "LICENSE in the repo root and in PaddlePages/ differ"
     author = re.search(r"^## Author: (.+)$", toc, re.M).group(1).strip()
     assert f"Copyright (c) 2026 {author}\n" in lic, f"LICENSE copyright line does not name the .toc author {author!r}"
+    # A texture the client can't find is drawn as a solid green box.
+    for name in ("icon", "slot-square", "slot-round", "arrow"):
+        assert (folder / "media" / f"{name}.tga").is_file(), f"media/{name}.tga is missing"
     return f"files: version {v} matches in .toc, .lua and README; LICENSE matches author {author}"
 
 

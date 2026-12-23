@@ -1,4 +1,4 @@
-PADDLE PAGES v0.5.1
+PADDLE PAGES v0.5.2
 Extra gamepad & controller action bars for WoW Forever.
 
 WHY
@@ -11,6 +11,11 @@ Gives you extra spell pages, opened with your controller's back paddles or any o
 extra buttons. Hold a paddle and the D-pad + face buttons use that paddle's page of
 8 slots. Release it and the native crossbar is back. Pages look like the native
 crossbar and work in combat.
+
+Icons turn red when the target is out of range, blue when you are low on mana, rage or
+energy, and gray when unusable. Item counts and spell charges show in the corner.
+
+The face buttons use the Xbox controller naming (A, B, X, Y).
 
 INSTALL
 Copy the PaddlePages folder into your AddOns folder:
@@ -57,5 +62,5 @@ COMMANDS
 KNOWN LIMITS
 - Switching specs does not swap to a different layout yet.
 - Changes made during combat (moving, binding) apply when combat ends.
-- Cooldowns and usable coloring are basic: no range, proc glow or charges.
+- No proc glow.
 - The native crossbar is not dimmed while a paddle is held.

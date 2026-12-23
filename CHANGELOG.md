@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.2
+
+- Slots now match the native crossbar: same spacing, rounded corners, smooth round face
+  buttons, dark borders, and arrows or Y / X / B / A on empty slots.
+- Icons turn red when the target is out of range, blue when you are low on mana, rage or
+  energy, and gray when unusable or when you have none of an item left.
+- Item counts and spell charges show in the corner.
+- Fixed icons not graying out during combat.
+- README: Shift-drag takes a spell off a slot.
+
 ## 0.5.1
 
 - New name in the AddOns list: "Paddle Pages - Extra Gamepad & Controller Action Bars",

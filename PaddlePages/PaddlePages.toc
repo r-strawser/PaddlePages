@@ -4,7 +4,7 @@
 ## Author: r-strawser
 ## X-License: MIT
 ## IconTexture: Interface\AddOns\PaddlePages\media\icon
-## Version: 0.5.1
+## Version: 0.5.2
 ## SavedVariables: PaddlePagesDB
 
 PaddlePages.lua
