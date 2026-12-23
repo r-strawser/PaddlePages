@@ -25,7 +25,8 @@ SETUP
    press the left paddle, then do the same for the right paddle.
    If your controller's paddles reach WoW directly, you can skip step 1.
 3. Drag spells, items or macros from your spellbook or bags onto the slots
-   (out of combat). Dropping onto a filled slot swaps the two.
+   (out of combat). Dropping onto a filled slot swaps the two. Hold Shift and
+   drag to take one off.
 
 SETTINGS (/pp)
 - Left paddle / Right paddle: the key each paddle sends.
@@ -55,8 +56,6 @@ COMMANDS
 
 KNOWN LIMITS
 - Switching specs does not swap to a different layout yet.
-- Removing a spell from a slot is not supported yet; drop another spell on it
-  to replace it.
 - Changes made during combat (moving, binding) apply when combat ends.
 - Cooldowns and usable coloring are basic: no range, proc glow or charges.
 - The native crossbar is not dimmed while a paddle is held.

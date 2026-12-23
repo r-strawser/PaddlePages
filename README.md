@@ -35,7 +35,7 @@ Get it from [CurseForge](https://www.curseforge.com/wow/addons/paddle-pages-extr
 
 1. In your controller software (GameSir Nexus, Steam Input, reWASD, ...) map each back paddle to a key nothing in WoW uses, e.g. F15 and F16. I prefer the left and right brackets `[` and `]`. Turn off any "continuous" or "turbo" option for those keys.
 2. In game, type `/pp` to open the settings. Click **Change** next to Left paddle and press the left paddle, then do the same for the right paddle.
-3. Drag spells, items or macros from your spellbook or bags onto the slots (out of combat).
+3. Drag spells, items or macros from your spellbook or bags onto the slots (out of combat). Hold Shift and drag to take one off.
 
 If your controller's paddles reach WoW directly, you can skip step 1.
 
@@ -68,7 +68,6 @@ Type `/pp`, or open Options > AddOns.
 Current known limits that I will work to prioritize and address are based off of community requests over time. Please feel free to discuss in the [CurseForge comments](https://www.curseforge.com/wow/addons/paddle-pages-extra-gamepad-controller-action-bars) or by reaching out to me. At the moment, I really just fix whatever bothers me or improves my experience. This addon was initially built to simply give me more spell pages as I became higher level and got tired of navigating menus to click spells. The more comments and feedback will let me know what improvements are desired.
 
 - Switching specs does not swap to a different layout yet.
-- Removing a spell from a slot is not supported yet; drop another spell on it to replace it.
 - Changes made during combat (moving, binding) apply when combat ends.
 - Cooldowns and usable coloring are basic: no range, proc glow or charges.
 
