@@ -1,4 +1,4 @@
--- Paddle Pages v0.5.3
+-- Paddle Pages v0.5.4
 -- Hold a back paddle -> that paddle's own page of 8 slots (D-pad + face buttons).
 -- Styled after the native crossbar: square D-pad slots, round face slots, small tag.
 -- v0.3: panels and paddle keys are only active while Forever's Gamepad UI is on.
@@ -516,6 +516,30 @@ local function StyleSlot(b, round, index)
 	end)
 end
 
+local function HideTooltip(btn)
+	if GameTooltip:IsOwned(btn) then GameTooltip:Hide() end
+end
+
+-- Same tooltip and position as the game's own action buttons. Empty slots have none.
+local function ShowTooltip(btn)
+	local d = btn.data
+	if not d then HideTooltip(btn) return end
+	if GameTooltip_SetDefaultAnchor then
+		GameTooltip_SetDefaultAnchor(GameTooltip, btn)
+	else
+		GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+	end
+	local spell = d.t == "spell" and d.id or d.t == "macro" and GetMacroSpell and GetMacroSpell(d.name)
+	if spell then
+		GameTooltip:SetSpellByID(spell)
+	elseif d.t == "item" then
+		GameTooltip:SetItemByID(d.id)
+	else
+		GameTooltip:SetText(d.name, 1, 1, 1)
+	end
+	GameTooltip:Show()
+end
+
 local function Build()
 	for _, side in ipairs(ORDER) do
 		local cfg = SIDES[side]
@@ -545,6 +569,9 @@ local function Build()
 			b:SetScript("OnDragStart", function(self)
 				if IsShiftKeyDown() then PickUp(self) end -- shift-drag to pull an action off
 			end)
+			b:HookScript("OnEnter", ShowTooltip)
+			b:HookScript("OnLeave", HideTooltip)
+			b.UpdateTooltip = ShowTooltip -- the game calls this while the tooltip is open
 			page.buttons[i] = b
 		end
 

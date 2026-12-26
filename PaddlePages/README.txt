@@ -1,4 +1,4 @@
-PADDLE PAGES v0.5.3
+PADDLE PAGES v0.5.4
 Extra gamepad & controller action bars for WoW Forever.
 
 WHY

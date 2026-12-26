@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4
+
+- Hovering over a slot with the mouse now shows the tooltip of its spell, item or macro.
+
 ## 0.5.3
 
 - Fixed Shadowform on a paddle page: pressing it again now leaves the form instead of saying

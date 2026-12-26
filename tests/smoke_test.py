@@ -389,6 +389,58 @@ for _, s in ipairs({ { "L", "left" }, { "R", "right" } }) do
 end
 table.insert(out, "menu: Change tooltips name the paddle")
 
+-- slots show the tooltip of what is on them
+do
+  local slot = _G["PPLeft1"]
+  local savedData = slot.data
+  local owner, shows
+  GameTooltip.SetOwner = function(_, f) owner, shows = f, nil end
+  GameTooltip.IsOwned = function(_, f) return owner == f end
+  GameTooltip.Hide = function() owner, shows, tip.shown = nil, nil, false end
+  GameTooltip.SetText = function(_, t) shows = "text:" .. t end
+  GameTooltip.SetSpellByID = function(_, id) shows = "spell:" .. id end
+  GameTooltip.SetItemByID = function(_, id) shows = "item:" .. id end
+  local function enter(d)
+    slot.data = d
+    for _, f in ipairs(slot.hooks.OnEnter) do f(slot) end
+    return shows
+  end
+  local function leave() for _, f in ipairs(slot.hooks.OnLeave) do f(slot) end end
+  local function check(d, want)
+    local got = enter(d)
+    assert(got == want and owner == slot and tip.shown, "slot tooltip: expected " .. want .. ", got " .. tostring(got))
+    leave()
+    assert(not tip.shown and owner == nil, "slot tooltip should hide on leave")
+  end
+  for _, combat in ipairs({ false, true }) do
+    inCombat = combat
+    check({ t = "spell", id = 133 }, "spell:133")
+    check({ t = "item", id = 6948 }, "item:6948")
+    GetMacroSpell = nil
+    check({ t = "macro", name = "Pull" }, "text:Pull")
+    GetMacroSpell = function(n) return n == "Pull" and 585 or nil end
+    check({ t = "macro", name = "Pull" }, "spell:585")
+    check({ t = "macro", name = "Dance" }, "text:Dance")
+  end
+  inCombat = false
+  assert(enter(nil) == nil and not tip.shown, "an empty slot has no tooltip")
+  -- taking the spell off while hovering closes the tooltip on the game's next refresh
+  enter({ t = "spell", id = 133 })
+  slot.data = nil
+  slot:UpdateTooltip()
+  assert(not tip.shown, "tooltip should close when the slot becomes empty")
+  -- leaving a slot must not close a tooltip that belongs to something else
+  owner, tip.shown = M, true
+  leave()
+  assert(tip.shown, "leaving a slot closed another frame's tooltip")
+  tip.shown, owner = false, nil
+  GameTooltip_SetDefaultAnchor = function(t, f) t:SetOwner(f, "ANCHOR_NONE") end
+  check({ t = "spell", id = 133 }, "spell:133")
+  GetMacroSpell, GameTooltip_SetDefaultAnchor = nil, nil
+  slot.data = savedData
+  table.insert(out, "slots: tooltips for spells, items and macros, none on empty slots")
+end
+
 -- Change button -> press a key -> saved and bound
 click("PaddlePagesMenuChangeL")
 local cap
