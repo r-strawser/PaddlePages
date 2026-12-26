@@ -512,6 +512,112 @@ pp("")
 assert(M.shown == false, "/pp twice toggles the menu closed")
 table.insert(out, "menu: close restores gating and resting opacity, /pp toggles")
 
+-- cooldowns: one that is waiting to start (Shadowform, stealth) must not draw a swirl
+do
+  local btn = _G.PPLeft5
+  local savedData, savedCd, savedOld, savedItem = btn.data, btn.cd, GetSpellCooldown, GetItemCooldown
+  local last
+  btn.cd = { SetCooldown = function(_, s, d) last = s .. "/" .. d end, Clear = function() last = "clear" end }
+  local function check(want, what)
+    last = nil
+    ev.scripts.OnEvent(ev, "SPELL_UPDATE_COOLDOWN")
+    assert(last == want, what .. ": expected " .. want .. ", got " .. tostring(last))
+  end
+  btn.data = { t = "spell", id = 15473 }
+  local info
+  C_Spell = { GetSpellCooldown = function() return info end }
+  info = { startTime = 100, duration = 1.5, isEnabled = false }
+  check("clear", "waiting cooldown")
+  info = { startTime = 100, duration = 1.5, isEnabled = false, isActive = false }
+  check("clear", "inactive cooldown")
+  info = { startTime = 100, duration = 8, isEnabled = true, isActive = true }
+  check("100/8", "running cooldown")
+  info = { startTime = 100, duration = 8, isEnabled = true }
+  check("100/8", "running cooldown without isActive")
+  C_Spell = nil
+  GetSpellCooldown = function() return 100, 1.5, 0 end
+  check("clear", "waiting cooldown, old API")
+  GetSpellCooldown = function() return 100, 8, 1 end
+  check("100/8", "running cooldown, old API")
+  btn.data = { t = "item", id = 1 }
+  GetItemCooldown = function() return 100, 60, 0 end
+  check("clear", "potion waiting for combat to end")
+  GetItemCooldown = function() return 100, 60, 1 end
+  check("100/60", "running item cooldown")
+  btn.data, btn.cd, GetSpellCooldown, GetItemCooldown = savedData, savedCd, savedOld, savedItem
+  table.insert(out, "cooldowns: running ones draw a swirl, waiting ones do not")
+end
+
+-- a form's icon follows the game: its action bar first, then the stance list
+do
+  local btn = _G.PPLeft5
+  local savedData, savedIcon = btn.data, btn.icon
+  local shown
+  btn.icon = setmetatable({ SetTexture = function(_, t) shown = t end }, { __index = savedIcon })
+  btn.data = { t = "spell", id = 15473 }
+  local function check(want, what)
+    shown = nil
+    ev.scripts.OnEvent(ev, "SPELL_UPDATE_USABLE")
+    assert(shown == want, what .. ": expected icon " .. want .. ", got " .. tostring(shown))
+  end
+  check(1234, "no stance or bar info")
+  local active = false
+  GetNumShapeshiftForms = function() return 2 end
+  GetShapeshiftFormInfo = function(i)
+    if i == 1 then return 50, true, true, 99 end
+    return 77, active, true, 15473
+  end
+  check(1234, "form off")
+  active = true
+  check(77, "form on, from the stance list")
+  local onBar = 88
+  C_ActionBar = { FindSpellActionButtons = function(id) return id == 15473 and { 30 } or nil end }
+  GetActionTexture = function(slot) return slot == 30 and onBar or nil end
+  check(88, "form on, from the action bar")
+  onBar = 1234
+  check(1234, "form off again, from the action bar")
+  GetActionTexture = function() error("restricted") end
+  active = false
+  check(1234, "an error keeps the normal icon")
+  C_ActionBar, GetActionTexture, GetNumShapeshiftForms, GetShapeshiftFormInfo = nil, nil, nil, nil
+  btn.data, btn.icon = savedData, savedIcon
+  table.insert(out, "icons: a form shows its active icon and goes back")
+end
+
+-- a second press on a form leaves it; other spells keep their ID (rank)
+do
+  local btn = _G.PPLeft1
+  local savedData, savedAttr = btn.data, btn.attrs.spell
+  GetSpellInfo = function(id) return id == 15473 and "Shadowform" or "Other" end
+  btn.data = { t = "spell", id = 15473 }
+  btn.attrs.spell = 15473
+  inCombat = true
+  GetNumShapeshiftForms = function() return 1 end
+  GetShapeshiftFormInfo = function() return 77, false, true, 15473 end
+  ev.scripts.OnEvent(ev, "UPDATE_SHAPESHIFT_FORMS")
+  assert(btn.attrs.spell == 15473, "attributes must not change in combat")
+  inCombat = false
+  ev.scripts.OnEvent(ev, "PLAYER_REGEN_ENABLED")
+  local want = "/cancelform [form:1]\n/cancelaura [form:1] Shadowform\n/cast [noform:1] Shadowform"
+  assert(btn.attrs.type == "macro" and btn.attrs.macrotext == want, "form press, got " .. tostring(btn.attrs.macrotext))
+  assert(btn.attrs.spell == nil and btn.attrs.macro == nil, "a form slot must not keep a spell or macro name")
+  pp("diag")
+  assert(out[#out]:find("form slot, spell=15473", 1, true), "diag should list form slots, got " .. out[#out])
+  -- the client has no stance list entry for Shadowform
+  GetNumShapeshiftForms = function() return 0 end
+  GetShapeshiftFormInfo = function() end
+  btn.attrs.type, btn.attrs.macrotext, btn.attrs.spell = "spell", nil, 15473
+  ev.scripts.OnEvent(ev, "SPELLS_CHANGED")
+  assert(btn.attrs.type == "macro" and btn.attrs.macrotext == want, "Shadowform must work without a stance list entry")
+  btn.data = { t = "spell", id = 8406 }
+  ev.scripts.OnEvent(ev, "UPDATE_SHAPESHIFT_FORMS")
+  assert(btn.attrs.type == "spell" and btn.attrs.spell == 8406, "other spells should be cast by ID, got " .. tostring(btn.attrs.spell))
+  assert(btn.attrs.macrotext == nil, "a normal spell must not keep the form macro")
+  GetNumShapeshiftForms, GetShapeshiftFormInfo, GetSpellInfo = nil, nil, nil
+  btn.data, btn.attrs.spell = savedData, savedAttr
+  table.insert(out, "forms: a second press leaves the form, everything else casts by ID")
+end
+
 pp("left F15")
 styleCVar = "1"; cvar()
 pp("diag")

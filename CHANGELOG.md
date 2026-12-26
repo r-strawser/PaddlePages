@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.3
+
+- Fixed Shadowform on a paddle page: pressing it again now leaves the form instead of saying
+  the spell is not ready. Other forms and stances use the same fix.
+- Fixed the stuck, flickering cooldown on a spell whose cooldown only starts later, such as
+  Shadowform while you are in the form.
+- A form's icon now changes while the form is on, like on the native bar. Shadowform also
+  needs to be on one of the game's own bars for this.
+- `/pp diag` also lists forms.
+
 ## 0.5.2
 
 - Slots now match the native crossbar: same spacing, rounded corners, smooth round face

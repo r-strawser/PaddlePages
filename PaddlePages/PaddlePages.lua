@@ -1,4 +1,4 @@
--- Paddle Pages v0.5.2
+-- Paddle Pages v0.5.3
 -- Hold a back paddle -> that paddle's own page of 8 slots (D-pad + face buttons).
 -- Styled after the native crossbar: square D-pad slots, round face slots, small tag.
 -- v0.3: panels and paddle keys are only active while Forever's Gamepad UI is on.
@@ -77,6 +77,54 @@ local function SpellTexture(id)
 	return GetSpellTexture(id)
 end
 
+-- Forms the client leaves out of its stance list, with the number [form:N] knows them by.
+local UNLISTED_FORMS = { [15473] = 1 } -- Shadowform
+
+-- The number of a form or stance, or nil if the spell is not one.
+local function FormIndex(id)
+	for i = 1, (GetNumShapeshiftForms and GetNumShapeshiftForms() or 0) do
+		if select(4, GetShapeshiftFormInfo(i)) == id then return i end
+	end
+	return UNLISTED_FORMS[id]
+end
+
+local function SpellName(id)
+	local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(id)
+	return info and info.name or (GetSpellInfo and GetSpellInfo(id)) or nil
+end
+
+-- Casting a form that is already on fails with "not ready", so a second press has to leave
+-- the form instead. The conditions are checked by the game, so this works in combat too.
+local FORM_MACRO = "/cancelform [form:%d]\n/cancelaura [form:%d] %s\n/cast [noform:%d] %s"
+
+local function SetSpell(btn, id)
+	local form = FormIndex(id)
+	local name = form and SpellName(id)
+	if name then
+		btn:SetAttribute("type", "macro")
+		btn:SetAttribute("macrotext", FORM_MACRO:format(form, form, name, form, name))
+		btn:SetAttribute("spell", nil)
+	else
+		btn:SetAttribute("type", "spell")
+		btn:SetAttribute("spell", id)
+		btn:SetAttribute("macrotext", nil)
+	end
+end
+
+-- A form or stance has a second icon while it is on. The action bar knows it for spells
+-- placed there; the stance list covers the rest.
+local function ActiveSpellIcon(id)
+	local bar = C_ActionBar
+	local getTexture = (bar and bar.GetActionTexture) or GetActionTexture
+	local slots = getTexture and bar and bar.FindSpellActionButtons and bar.FindSpellActionButtons(id)
+	if slots and slots[1] then return getTexture(slots[1]) end
+	local form = FormIndex(id)
+	if form then
+		local icon, active = GetShapeshiftFormInfo(form)
+		return active and icon or nil
+	end
+end
+
 local function ItemIcon(id)
 	if C_Item and C_Item.GetItemIconByID then return C_Item.GetItemIconByID(id) end
 	return GetItemIcon(id)
@@ -84,7 +132,10 @@ end
 
 local function DataIcon(d)
 	if not d then return nil end
-	if d.t == "spell" then return SpellTexture(d.id) end
+	if d.t == "spell" then
+		local ok, icon = pcall(ActiveSpellIcon, d.id)
+		return ok and icon or SpellTexture(d.id)
+	end
 	if d.t == "item" then return ItemIcon(d.id) end
 	if d.t == "macro" then
 		local _, icon = GetMacroInfo(d.name)
@@ -172,11 +223,11 @@ local function Apply(btn)
 	btn:SetAttribute("spell", nil)
 	btn:SetAttribute("item", nil)
 	btn:SetAttribute("macro", nil)
+	btn:SetAttribute("macrotext", nil)
 	local d = btn.data
 	if d then
 		if d.t == "spell" then
-			btn:SetAttribute("type", "spell")
-			btn:SetAttribute("spell", d.id)
+			SetSpell(btn, d.id)
 		elseif d.t == "item" then
 			btn:SetAttribute("type", "item")
 			btn:SetAttribute("item", "item:" .. d.id)
@@ -231,8 +282,8 @@ local function SlotCount(d)
 	return ""
 end
 
--- Tint and count. Checked on a timer as well as on events, because range has no event here
--- and the usable event does not cover every change.
+-- Tint, count and a spell's icon. Checked on a timer as well as on events, because range has
+-- no event here and the usable event does not cover every change.
 local function UpdateState(btn)
 	local d = btn.data
 	if not d then
@@ -240,6 +291,7 @@ local function UpdateState(btn)
 		btn.count:SetText("")
 		return
 	end
+	if d.t == "spell" then btn.icon:SetTexture(DataIcon(d)) end
 	local ok, state = pcall(SlotState, d)
 	if ok and state ~= btn.state then
 		btn.state = state
@@ -260,19 +312,27 @@ local function Refresh(btn)
 	end
 	-- pcall: cooldown values may be restricted in combat on newer clients.
 	pcall(function()
-		local s, du
+		local s, du, active
 		if d.t == "spell" then
 			if C_Spell and C_Spell.GetSpellCooldown then
 				local i = C_Spell.GetSpellCooldown(d.id)
-				if i then s, du = i.startTime, i.duration end
+				if i then
+					s, du, active = i.startTime, i.duration, i.isActive
+					if not IsSecret(active) and active == nil then active = i.isEnabled end
+				end
 			else
-				s, du = GetSpellCooldown(d.id)
+				s, du, active = GetSpellCooldown(d.id)
 			end
 		elseif d.t == "item" then
 			local f = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
-			s, du = f(d.id)
+			s, du, active = f(d.id)
 		end
-		if s then btn.cd:SetCooldown(s, du) end
+		-- Not running, or waiting to start (a form, stealth, a potion used in combat): no swirl.
+		if not IsSecret(active) and (active == false or active == 0) then
+			btn.cd:Clear()
+		elseif s then
+			btn.cd:SetCooldown(s, du)
+		end
 	end)
 end
 
@@ -314,7 +374,16 @@ local function LoadAll()
 	if InCombatLockdown() then dirty = true return end
 	local p, ck, sk = Profile()
 	local key = sk and (ck .. "/" .. sk) or nil
-	if key and key == loadedKey then return end
+	if key and key == loadedKey then
+		-- The stance list can arrive or change after the layout was loaded.
+		for _, side in ipairs(ORDER) do
+			for _, btn in ipairs(pages[side].buttons) do
+				local d = btn.data
+				if d and d.t == "spell" then SetSpell(btn, d.id) end
+			end
+		end
+		return
+	end
 	for _, side in ipairs(ORDER) do
 		for i, btn in ipairs(pages[side].buttons) do
 			btn.data = p[side][i]
@@ -886,6 +955,7 @@ for _, e in ipairs({
 	"SPELL_UPDATE_USABLE", "BAG_UPDATE_COOLDOWN", "PLAYER_TARGET_CHANGED", "SPELLS_CHANGED",
 	"CVAR_UPDATE", "GAME_PAD_CONNECTED", "GAME_PAD_DISCONNECTED", "PLAYER_ENTERING_WORLD",
 	"PLAYER_SPECIALIZATION_CHANGED", "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_TALENT_UPDATE",
+	"UPDATE_SHAPESHIFT_FORMS",
 }) do
 	pcall(events.RegisterEvent, events, e)
 end
@@ -930,7 +1000,8 @@ events:SetScript("OnEvent", function(_, event, arg1)
 		or event == "PLAYER_TALENT_UPDATE" then
 		if arg1 == nil or arg1 == "player" then LoadAll() end
 	elseif event ~= "CVAR_UPDATE" then
-		if event == "SPELLS_CHANGED" then LoadAll() end -- safety net if a spec event is missed
+		-- SPELLS_CHANGED is also the safety net if a spec event is missed.
+		if event == "SPELLS_CHANGED" or event == "UPDATE_SHAPESHIFT_FORMS" then LoadAll() end
 		RefreshAll()
 	end
 end)
@@ -982,6 +1053,21 @@ SlashCmdList["PADDLEPAGES"] = function(msg)
 			local bound = key and GetBindingAction(key, true) or ""
 			say(side, "key=" .. tostring(key), "bound=" .. (bound ~= "" and bound or "NOTHING"),
 				"held=" .. tostring(pages[side].trigger:GetAttribute("held")))
+		end
+		local forms = GetNumShapeshiftForms and GetNumShapeshiftForms() or 0
+		say("forms=" .. forms, "current=" .. tostring(GetShapeshiftForm and GetShapeshiftForm()))
+		for i = 1, forms do
+			local _, active, castable, id = GetShapeshiftFormInfo(i)
+			say("form " .. i, "spell=" .. tostring(id), "active=" .. tostring(active), "castable=" .. tostring(castable))
+		end
+		for _, side in ipairs(ORDER) do
+			for _, btn in ipairs(pages[side].buttons) do
+				local d = btn.data
+				if d and d.t == "spell" and FormIndex(d.id) then
+					say(side .. btn.index, "form slot, spell=" .. d.id, "type=" .. tostring(btn:GetAttribute("type")),
+						((btn:GetAttribute("macrotext") or ""):gsub("\n", " ; ")))
+				end
+			end
 		end
 	else
 		say("/pp  open or close the settings menu")
